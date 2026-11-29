@@ -13,3 +13,4 @@ psycopg[binary]
 
 langchain-chroma
 langchain-huggingface
+langfuse>=2.50.0
