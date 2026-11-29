@@ -10,6 +10,7 @@ services:
     env_file:
         - ./.env    
         - ./rag-platform-orchestrator/.env # Путь к файлу .env относительно docker-compose.yml
+        - .env.shared
     volumes:
       # Пробрасываем папки с исходным кодом пакетов в те пути, куда их установил pip -e
       - ./packages/rag_platform_contracts:/src/rag_platform_contracts
@@ -38,6 +39,7 @@ services:
     env_file:
         - ./.env    
         - ./rag-platform-researcher/.env # Путь к файлу .env относительно docker-compose.yml
+        - .env.shared
     healthcheck:
       test:
         [
@@ -96,6 +98,7 @@ services:
     env_file:
         - ./.env    
         - ./rag-platform-analyst/.env # Путь к файлу .env относительно docker-compose.yml
+        - .env.shared
     volumes:
       # Пробрасываем папки с исходным кодом пакетов в те пути, куда их установил pip -e
       - ./packages/rag_platform_contracts:/src/rag_platform_contracts
@@ -124,6 +127,7 @@ services:
     env_file:
         - ./.env  
         - ./rag-platform-director/.env # Путь к файлу .env относительно docker-compose.yml
+        - .env.shared
     volumes:
       # Пробрасываем папки с исходным кодом пакетов в те пути, куда их установил pip -e
       - ./packages/rag_platform_contracts:/src/rag_platform_contracts
@@ -151,6 +155,7 @@ services:
     env_file:
         - ./.env  
         - ./rag-platform-finalizer/.env # Путь к файлу .env относительно docker-compose.yml
+        - .env.shared
     volumes:
       # Пробрасываем папки с исходным кодом пакетов в те пути, куда их установил pip -e
       - ./packages/rag_platform_contracts:/src/rag_platform_contracts
