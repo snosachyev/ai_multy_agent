@@ -13,7 +13,10 @@ dependencies = [
     "langchain-core",
     "langchain-ollama",
     "langchain-openai",
+    "langfuse>=2.50.0",
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+
