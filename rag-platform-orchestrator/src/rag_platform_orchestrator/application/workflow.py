@@ -1,4 +1,5 @@
 """Graph workflow module"""
+from typing import Literal
 from uuid import uuid4
 import httpx
 from langgraph.graph import (
@@ -296,16 +297,23 @@ class Workflow:
             "final_answer": result,
         }
 
+
     @staticmethod
-    def route_after_agent(state: AgentState):
-        """route_after_agent"""
-        if state["last_agent_success"] is False:
+    def route_after_agent(state: AgentState) -> Literal["director", "finish"]:
+        """Детерминированная маршрутизация после выполнения рабочего агента."""
+        if state.get("iteration", 0) >= state.get("max_iterations", 6):
+            if settings.debug_rag:
+                logger.debug("[ROUTER] Max iterations reached. Finishing workflow.")
+            return "finish"
+
+        if state.get("last_agent_success") is False:
             if settings.debug_rag:
                 logger.debug("[ROUTER] Agent failed. Finishing workflow.")
-                logger.debug("[ROUTER] Error: {state['last_error']}")
+                logger.debug("[ROUTER] Error: %s", state.get('last_error')  )
             return "finish"
 
         return "director"
+
 
     @staticmethod
     def route_from_director(state: AgentState):
