@@ -28,7 +28,8 @@
     -H 'Content-Type: application/json' \
     -d '{
         "workflow_id": "ea881a87-7519-46b1-8fdc-6f42ddb1c313",
-        "task": "Ищите определение task decomposition для LLM агентов."
+        "task": "Ищите определение task decomposition для LLM агентов.",
+        "source_ids": ["lilian-weng-agent"]
     }'
 
 ## Analyst
