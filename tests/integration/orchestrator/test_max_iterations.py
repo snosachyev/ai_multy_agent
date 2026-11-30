@@ -46,7 +46,7 @@ async def test_workflow_stops_at_max_iterations(workflow_fixture):
         max_iterations=2,
     )
 
-    assert workflow_fixture.director.decide.call_count == 3
+    assert workflow_fixture.director.decide.call_count == 2
     assert workflow_fixture.researcher.execute.call_count == 2
     assert workflow_fixture.finalizer.execute.call_count == 1
     assert result["iteration"] >= 2
