@@ -10,13 +10,15 @@ eggs/
 *.egg-info/
 *.egg
 downloads/
+packages/
+*.whl
 
 
 # === Кэш Python и байт-код ===
 __pycache__/
 *.py[cod]
 *$py.class
-packages
+packages/
 
 # === Виртуальные окружения (Обязательно к исключению) ===
 .venv/
@@ -40,8 +42,10 @@ env/
 .DS_Store
 Thumbs.db
 .env
+.env.metrics
+.env.shared
 
 # Игнорируем локальные данные и кэши
-**/data/*.pkl
+**/data/*.*
 **/data/*.bin
 **/reports/*

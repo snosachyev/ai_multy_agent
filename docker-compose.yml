@@ -10,6 +10,7 @@ services:
     env_file:
         - ./.env    
         - ./rag-platform-orchestrator/.env # Путь к файлу .env относительно docker-compose.yml
+        - .env.shared
     volumes:
       # Пробрасываем папки с исходным кодом пакетов в те пути, куда их установил pip -e
       - ./packages/rag_platform_contracts:/src/rag_platform_contracts
@@ -32,9 +33,13 @@ services:
       - "${RESEARCHER_HOST_PORT}:${RESEARCHER_HOST_PORT}" 
     environment:
       - PORT=${RESEARCHER_HOST_PORT}
+      - QDRANT_URL=http://qdrant:6333
+      - PYTHONUNBUFFERED=1
+      - HF_HUB_OFFLINE=1
     env_file:
         - ./.env    
         - ./rag-platform-researcher/.env # Путь к файлу .env относительно docker-compose.yml
+        - .env.shared
     healthcheck:
       test:
         [
@@ -73,6 +78,8 @@ services:
     environment:
       - OLLAMA_DEBUG=1
       - OLLAMA_KEEP_ALIVE=-1
+      - OLLAMA_FLASH_ATTENTION=1
+      - OLLAMA_KV_CACHE_TYPE=q8_0
     deploy:
       resources:
         reservations:
@@ -91,6 +98,7 @@ services:
     env_file:
         - ./.env    
         - ./rag-platform-analyst/.env # Путь к файлу .env относительно docker-compose.yml
+        - .env.shared
     volumes:
       # Пробрасываем папки с исходным кодом пакетов в те пути, куда их установил pip -e
       - ./packages/rag_platform_contracts:/src/rag_platform_contracts
@@ -119,6 +127,7 @@ services:
     env_file:
         - ./.env  
         - ./rag-platform-director/.env # Путь к файлу .env относительно docker-compose.yml
+        - .env.shared
     volumes:
       # Пробрасываем папки с исходным кодом пакетов в те пути, куда их установил pip -e
       - ./packages/rag_platform_contracts:/src/rag_platform_contracts
@@ -146,6 +155,7 @@ services:
     env_file:
         - ./.env  
         - ./rag-platform-finalizer/.env # Путь к файлу .env относительно docker-compose.yml
+        - .env.shared
     volumes:
       # Пробрасываем папки с исходным кодом пакетов в те пути, куда их установил pip -e
       - ./packages/rag_platform_contracts:/src/rag_platform_contracts
@@ -197,6 +207,8 @@ services:
       - hf_cache:/root/.cache/huggingface # Используем общий кэш моделей!
     environment:
       - QDRANT_URL=http://qdrant:6333
+      - PYTHONUNBUFFERED=1       # Логи сразу идут в терминал без задержки
+      - HF_HUB_OFFLINE=1         # Брать модель строго из hf_cache без сетевых проверок
     networks:
       - rag-network
 

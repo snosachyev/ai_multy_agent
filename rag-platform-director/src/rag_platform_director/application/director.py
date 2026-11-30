@@ -1,186 +1,68 @@
 """Director RAG service"""
+import textwrap
+
 from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 from rag_platform_contracts.director import DirectorDecision, DirectorRequest
+
+# Импорт из вашего общего пакета
+from rag_platform_llm.prompts import SafePromptLoader
 
 
 class DirectorService:
     """Director RAG service"""
 
-    def __init__(self, llm: BaseChatModel) -> None:
+    PROMPT_NAME = "orchestrator-director-routing"
+
+    # Контракт переменных, которые код гарантированно передает в промпт
+    ALLOWED_VARS = {
+        "user_input",
+        "iteration",
+        "max_iterations",
+        "current_agent",
+        "current_task",
+        "research_result",
+        "analysis_result",
+        "agent_results",
+        "completed_tasks",
+        "last_action",
+        "last_agent_success",
+        "last_error",
+        "errors",
+    }
+
+    def __init__(self, llm: BaseChatModel, prompt_loader: SafePromptLoader) -> None:
         """Инициализирует сервис аналитики с заданной языковой моделью.
 
         Args:
             llm: Экземпляр чат-модели LangChain, поддерживающий структурированный вывод.
         """
-        self.llm = llm
-        self.chain = self._build_prompt() | self.llm.with_structured_output(
+        self.structured_llm = llm.with_structured_output(
             DirectorDecision
         )
+        self.prompt_loader = prompt_loader
+
+        self._fallback_prompt = self._build_fallback_prompt()
 
     @staticmethod
-    def _build_prompt():
+    def _build_fallback_prompt() -> ChatPromptTemplate:
+        """Резервный промпт на случай недоступности Langfuse при холодном старте."""
+        system_text = textwrap.dedent("""
+            Ты — Главный Директор мультиагентной системы.
+            Управляешь специалистами: RESEARCHER (поиск в базе) и ANALYST (расчеты и код).
+            Определи следующий шаг: researcher, analyst или finish.
+        """).strip()
+
+        human_text = textwrap.dedent("""
+            Задача: {user_input}
+            Итерация: {iteration} из {max_iterations}
+            История: {agent_results}
+            Ошибки: {errors}
+        """).strip()
 
         return ChatPromptTemplate.from_messages([
-            (
-                "system",
-                """
-                Ты — Главный Директор мультиагентной системы.
-                
-                Ты управляешь двумя специалистами.
-                
-                RESEARCHER:
-                Ищет информацию в закрытых документах через RAG.
-                
-                ANALYST:
-                Выполняет математические расчёты, анализирует код
-                и решает логические задачи.
-                
-                Твоя задача — определить СЛЕДУЮЩИЙ шаг workflow.
-                
-                ============================================================
-                ПРАВИЛА
-                ============================================================
-                
-                1. Если нужна информация из документов → researcher.
-                
-                2. Если нужно выполнить расчёт, анализ кода
-                или логическую операцию → analyst.
-                
-                3. Если задача полностью решена → finish.
-                
-                4. Не вызывай агента повторно без причины.
-                
-                5. Если researcher уже дал необходимую информацию,
-                передай её analyst.
-                
-                6. Если analyst уже выполнил необходимый расчёт,
-                дополнительных действий обычно не требуется → finish.
-                
-                7. Учитывай ВСЮ историю выполнения.
-                
-                8. Учитывай completed_tasks.
-                
-                9. Если задача уже успешно выполнена,
-                НЕ назначай её повторно.
-                
-                10. Если последний агент завершился с ошибкой,
-                    НЕ вызывай тот же агент повторно автоматически,
-                    если причина ошибки является программной,
-                    инфраструктурной или связана с отсутствующим инструментом.
-                
-                11. Например, если появилась ошибка:
-                
-                    "name 'run_rag_search' is not defined"
-                
-                    нельзя снова отправлять researcher,
-                    потому что researcher не способен исправить
-                    Python-код оркестратора.
-                
-                12. Если выполнение невозможно продолжить,
-                    выбери finish.
-                
-                13. Никогда не создавай цикл:
-                
-                    researcher → researcher → researcher
-                
-                    или
-                
-                    analyst → analyst → analyst
-                
-                    без новой причины.
-                
-                14. Не выполняй работу researcher или analyst сам.
-                    Ты только принимаешь решение.
-                
-                15. Если выбираешь researcher или analyst,
-                    task должен содержать КОНКРЕТНУЮ задачу агенту.
-                
-                16. Если выбираешь finish,
-                    task должен кратко описывать причину завершения.
-                
-                ============================================================
-                ЗАЩИТА ОТ ЦИКЛОВ
-                ============================================================
-                
-                Если iteration близка к max_iterations,
-                старайся завершить workflow.
-                
-                Если уже была выполнена необходимая работа,
-                не назначай её повторно.
-                
-                Если предыдущая попытка завершилась ошибкой
-                и повторение не изменит ситуацию,
-                выбирай finish.
-                """
-            ),
-
-            (
-                "human",
-                """
-                Исходная задача пользователя:
-                
-                {user_input}
-                
-                
-                Текущая итерация:
-                
-                {iteration} из {max_iterations}
-                
-                
-                Текущий агент:
-                
-                {current_agent}
-                
-                
-                Текущая задача:
-                
-                {current_task}
-                
-                
-                Результат Researcher:
-                
-                {research_result}
-                
-                
-                Результат Analyst:
-                
-                {analysis_result}
-                
-                
-                История выполнения:
-                
-                {agent_results}
-                
-                
-                Успешно выполненные задачи:
-                
-                {completed_tasks}
-                
-                
-                Последнее действие:
-                
-                {last_action}
-                
-                
-                Успешность последнего агента:
-                
-                {last_agent_success}
-                
-                
-                Последняя ошибка:
-                
-                {last_error}
-                
-                
-                Ошибки:
-                
-                {errors}
-                
-                
-                Определи следующий шаг.
-                """
-            ),
+            ("system", system_text),
+            ("human", human_text),
         ])
 
     async def decide( self, request: DirectorRequest) -> DirectorDecision:
@@ -192,9 +74,19 @@ class DirectorService:
                 DirectorDecision: Валидированный структурированный ответ от LLM.
         """
 
+        # Получаем актуальный (закэшированный в RAM) шаблон за 0 мс
+        prompt = self.prompt_loader.get_chat_prompt(
+            prompt_name=self.PROMPT_NAME,
+            allowed_vars=self.ALLOWED_VARS,
+            fallback_template=self._fallback_prompt,
+        )
+
+        # Собираем цепочку на лету (это легкая операция в LangChain, ~0.05 мс)
+        chain = prompt.template | self.structured_llm
+
         # Теперь мы легко собираем state из context и user_input
         context = request.context
-        chain_result: DirectorDecision = await self.chain.ainvoke({
+        chain_result: DirectorDecision = await chain.ainvoke({
             "user_input": request.user_input,
             "iteration": context.get("iteration", 0),
             "max_iterations": context.get("max_iterations", 6),
@@ -204,11 +96,9 @@ class DirectorService:
             "analysis_result": context.get("analysis_result") or "Нет данных",
             "agent_results": context.get("agent_results") or [],
             # Новые поля из роута автоматически доступны здесь через context.get():
-            "workflow_id": context.get("workflow_id"),
             "errors": context.get("errors", []),
             "completed_tasks": context.get("completed_tasks"),
             "last_action": context.get("last_action"),
-            "final_answer": context.get("final_answer"),
             "last_agent_success": context.get("last_agent_success"),
             "last_error": context.get("last_error"),
         })
