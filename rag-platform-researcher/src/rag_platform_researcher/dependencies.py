@@ -5,6 +5,7 @@ from langchain_core.language_models import BaseChatModel
 
 # 1. Ваши общие фабрики
 from rag_platform_llm import LLMConfig, create_llm
+from rag_platform_llm.prompts import SafePromptLoader
 from rag_platform_researcher.config.settings import settings
 
 # 2. Бизнес-логика (Порты)
@@ -39,6 +40,12 @@ def get_vector_store() -> VectorStorePort:
 
 
 @lru_cache(maxsize=1)
+def get_prompt_loader() -> SafePromptLoader:
+    """Создает синглтон загрузчика промптов, чтобы кэш Langfuse жил в RAM между запросами."""
+    return SafePromptLoader()
+
+
+@lru_cache(maxsize=1)
 def get_reranker() -> RerankerPort:
     """Создает и кэширует выбранный реранкер."""
     if settings.reranker_type == "cross_encoder":
@@ -70,6 +77,7 @@ def get_rag_service(
     query_generator: QueryGeneratorPort = Depends(get_query_generator),
     reranker: RerankerPort = Depends(get_reranker),
     llm: BaseChatModel = Depends(get_llm),
+    prompt_loader: SafePromptLoader = Depends(get_prompt_loader),
 ) -> RAGService:
     """Зависимость для сборки ядра RAG-логики."""
     return RAGService(
@@ -77,6 +85,7 @@ def get_rag_service(
         query_generator=query_generator,
         reranker=reranker,
         llm=llm,
+        prompt_loader=prompt_loader,
     )
 
 
