@@ -66,10 +66,16 @@ def get_llm() -> BaseChatModel:
     )
 
 
-def get_query_generator(llm: BaseChatModel = Depends(get_llm)) -> QueryGeneratorPort:
+def get_query_generator(
+        llm: BaseChatModel = Depends(get_llm),
+        prompt_loader: SafePromptLoader = Depends(get_prompt_loader)
+    ) -> QueryGeneratorPort:
     """Зависимость для генератора альтернативных поисковых запросов."""
     # Используем ваш класс LLMQueryGenerator
-    return LLMQueryGenerator(llm=llm)
+    return LLMQueryGenerator(
+        llm=llm,
+        prompt_loader=prompt_loader,
+    )
 
 
 def get_rag_service(
