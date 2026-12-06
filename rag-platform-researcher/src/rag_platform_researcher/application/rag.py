@@ -1,8 +1,13 @@
 """Rag сервис"""
+import asyncio
 import time
+import textwrap
+import math
 
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List
+
+from langchain_core.prompts import ChatPromptTemplate
 
 from chromadb.errors import ChromaError
 
@@ -22,11 +27,14 @@ from rag_platform_researcher.application.metrics import (
     RAG_CONTEXT_DOCUMENTS,
     RAG_LLM_DURATION,
 )
-from rag_platform_researcher.config.settings import settings
+from rag_platform_researcher.config.settings import settings, rag_settings
+
 from rag_platform_researcher.exceptions import ResearcherBaseError
 
 from rag_platform_observability.observability import get_logger
 
+# Импорт из вашего общего пакета
+from rag_platform_llm.prompts import SafePromptLoader
 
 logger = get_logger(__name__)
 
@@ -73,6 +81,51 @@ class QueryGeneratorPort(ABC):
         """
 
 
+def rank_documents_hybrid(
+    reranked_docs: list[dict[str, Any]],
+    documents_by_id: dict[str, dict[str, Any]],
+    query_boost_weight: float = 0.08,
+) -> list[dict[str, Any]]:
+    """
+    Объединяет семантический скор кросс-энкодера и частоту попадания в подзапросы.
+    
+    Args:
+        reranked_docs: Список словарей от reranker (содержит 'id' и 'score' / 'relevance_score').
+        documents_by_id: Словарь всех найденных документов с полем 'matched_queries'.
+        query_boost_weight: Коэффициент влияния matched_queries (рекомендуется 0.05 - 0.1).
+    """
+    scored_documents: list[tuple[float, dict[str, Any]]] = []
+
+    for rank_idx, r_doc in enumerate(reranked_docs):
+        doc_id = r_doc["id"]
+        if doc_id not in documents_by_id:
+            continue
+
+        doc = documents_by_id[doc_id]
+
+        # Получаем скор реранкера. Если реранкер не вернул числовой score, 
+        # используем обратный ранг (1 / (rank + 1)) как fallback
+        base_score = float(
+            r_doc.get("score") 
+            or r_doc.get("relevance_score") 
+            or (1.0 / (rank_idx + 1))
+        )
+
+        # Количество уникальных подзапросов, нашедших этот чанк (минимум 1)
+        unique_queries_count = max(1, len(set(doc.get("matched_queries", []))))
+
+        # Логарифмический бонус: для 1 запроса = 0, для 2 = ~0.69 * weight, для 3 = ~1.1 * weight
+        query_bonus = query_boost_weight * math.log1p(unique_queries_count - 1)
+
+        final_score = base_score + query_bonus
+        scored_documents.append((final_score, doc))
+
+    # Сортируем по итоговому гибридному скору от большего к меньшему
+    scored_documents.sort(key=lambda item: item[0], reverse=True)
+
+    return [doc for _, doc in scored_documents]
+
+
 class RerankerPort(ABC):
     """Порт для переранжирования и объединения найденных документов."""
 
@@ -98,12 +151,21 @@ class RAGService:
     Обеспечивает координацию процессов генерации запросов, поиска в векторной базе,
     дедупликации результатов, а также осуществляет сбор Prometheus-метрик.
     """
+
+    PROMPT_NAME = "researcher-rag-synthesis"
+
+    ALLOWED_VARS = {
+        "context",   # Готовая отформатированная строка с документами
+        "task",      # Вопрос пользователя / подзадача от Директора
+    }
+
     def __init__(
         self,
         vector_store: VectorStorePort,
         query_generator: QueryGeneratorPort,
         reranker: RerankerPort,
         llm,
+        prompt_loader: SafePromptLoader
     ) -> None:
         """Инициализирует RAG-сервис необходимыми компонентами и интерфейсами.
 
@@ -116,7 +178,51 @@ class RAGService:
         self.query_generator = query_generator
         self.reranker = reranker
         self.llm = llm
+        self.prompt_loader = prompt_loader
+        self._fallback_prompt = self._build_fallback_prompt()
 
+
+    @staticmethod
+    def _build_fallback_prompt() -> ChatPromptTemplate:
+        """Резервный промпт на случай недоступности Langfuse при холодном старте."""
+        system_text = textwrap.dedent("""
+            Ты — исследователь, работающий с базой документов.
+            Ответь на вопрос пользователя, используя только информацию из переданного контекста.
+
+            ВАЖНО:
+            - Вопрос пользователя написан на русском языке.
+            - Ответ ОБЯЗАТЕЛЬНО должен быть на русском языке.
+            - Английский текст из контекста переводи на русский.
+            - Не копируй язык контекста как язык ответа.
+
+            Правила:
+            1. Используй только информацию из контекста.
+            2. Если контекст содержит информацию, позволяющую однозначно ответить на вопрос, дай ответ прямо.
+            3. Если точное определение отсутствует как отдельная фраза, но оно однозначно следует из нескольких фрагментов, синтезируй их в одно определение.
+            4. Если в контексте есть примеры или способы реализации, сначала дай определение, затем примеры.
+            5. Не добавляй внешние знания.
+            6. Не выдумывай факты.
+            7. Если информации действительно недостаточно, скажи об этом прямо.
+            8. Не упоминай RAG, retrieval, generated queries, vector store или внутреннюю работу системы.
+        """).strip()
+
+        human_text = textwrap.dedent("""
+            Вопрос для фокусировки: {task}
+
+            Контекст:
+            {context}
+
+            Вопрос пользователя:
+            {task}
+
+            Ответ:
+        """).strip()
+
+
+        return ChatPromptTemplate.from_messages([
+            ("system", system_text),
+            ("human", human_text),
+        ])
 
     async def get_available_sources(self) -> list[str]:
         """Запрашивает список доступных источников у порта хранилища."""
@@ -127,6 +233,7 @@ class RAGService:
         self,
         task: str,
         source_ids: list[str] | None = None,
+        top_k: int | None = None,
     ) -> RAGResult:
         """Инициализирует RAG-сервис необходимыми компонентами и интерфейсами.
 
@@ -135,6 +242,10 @@ class RAGService:
             query_generator: Реализация порта для расширения поисковых запросов.
             llm: Объект языковой модели для генерации ответов или анализа.
         """
+        context_top_k = top_k if top_k is not None else rag_settings.rag_context_top_k
+        # Гарантируем, что реранкер отбирает не меньше кандидатов, чем нужно в финал
+        rerank_top_k = max(rag_settings.rag_rerank_top_k, context_top_k + 2)
+
         request_start = time.perf_counter()
 
         RAG_REQUESTS_TOTAL.labels(
@@ -147,7 +258,7 @@ class RAGService:
         try:
             query_generation_start = time.perf_counter()
 
-            queries = await self.query_generator.generate(task)
+            generated = await self.query_generator.generate(task)
 
             query_generation_duration = (
                 time.perf_counter() - query_generation_start
@@ -156,6 +267,9 @@ class RAGService:
             RAG_QUERY_GENERATION_DURATION.labels(
                 service=SERVICE_NAME
             ).observe(query_generation_duration)
+
+            # Оригинальный вопрос всегда идет первым (0-м), за ним уникальные подзапросы
+            queries = list(dict.fromkeys([task, *(generated or [])]))
 
             if not queries:
                 queries = [task]
@@ -166,12 +280,22 @@ class RAGService:
 
 
             if settings.debug_rag:
-                logger.debug(f"\n {"=" * 80}\n ORIGINAL QUESTION \n{"=" * 80}\n {task}")
+                logger.debug(
+                    "\n %s\n ORIGINAL QUESTION \n %s\n %s", 
+                    "=" * 80,
+                    "=" * 80,
+                    task
+                )
 
-                logger.debug(f"\n {"=" * 80}\n GENERATED QUERIES \n{"=" * 80}\n {task}")
+                logger.debug(
+                    "\n %s\n GENERATED QUERIES \n %s\n %s",
+                    "=" * 80,
+                    "=" * 80,
+                    task
+                )
 
                 for index, query in enumerate(queries, start=1):
-                    logger.debug(f"\n {index}. {query}")
+                    logger.debug("\n %s. %s", index, query)
 
             # --------------------------------------------------
             # 2. Search for every query
@@ -183,42 +307,37 @@ class RAGService:
 
             retrieval_start = time.perf_counter()
 
-            all_search_results: list[list[dict[str, Any]]] = []
-            # content -> document info
-            documents_by_id: dict[str, dict] = {}
-
-            for query_index, query in enumerate(queries):
-                if settings.debug_rag:
-                    logger.debug(
-                        f"\n {"=" * 80}\n RETRIEVAL FOR QUERY {query_index}\n{"=" * 80}\n {query}"
-                    )
-
-                retrieved_documents = await self.vector_store.search(
+            search_tasks = [
+                self.vector_store.search(
                     query=query,
                     limit=5,
                     source_ids=source_ids,
                 )
+                for query in queries
+            ]
 
+            all_search_results: list[list[dict[str, Any]]] = await asyncio.gather(*search_tasks)
+            # content -> document info
+            documents_by_id: dict[str, dict] = {}
+
+            for query_index, (query, retrieved_documents) in enumerate(
+                zip(queries, all_search_results)
+            ):
                 RAG_RETRIEVED_DOCUMENTS.labels(
                     service=SERVICE_NAME
                 ).observe(len(retrieved_documents))
 
                 if settings.debug_rag:
-                    logger.debug(f"\n Retrieved documents: {len(retrieved_documents)}")
+                    logger.debug(
+                        "\n %s\n RETRIEVAL FOR QUERY %s: %s\n%s\n Retrieved documents: %s",
+                        "=" * 80,
+                        query_index,
+                        query,
+                        "=" * 80,
+                        len(retrieved_documents),
+                    )
 
-                for document_index, document in enumerate(
-                    retrieved_documents,
-                    start=1,
-                ):
-                    content = document["content"]
-
-                    if settings.debug_rag:
-                        logger.debug(f"\n {"-" * 80}\n QUERY {query_index} \
-                                      /\nDOCUMENT {document_index}\n{"-" * 80}\n{content[:1000]}")
-                    # ------------------------------------------
-                    # Deduplicate by content
-                    # ------------------------------------------
-
+                for document in retrieved_documents:
                     document_id = document["id"]
 
                     if document_id not in documents_by_id:
@@ -231,8 +350,6 @@ class RAGService:
                             query_index
                         )
 
-                # Сохраняем выдачу этого подзапроса для RRF / Cross-Encoder
-                all_search_results.append(retrieved_documents)
 
             retrieval_duration = (
                 time.perf_counter() - retrieval_start
@@ -262,38 +379,23 @@ class RAGService:
             reranked_docs = await self.reranker.rerank(
                 query=task,
                 search_results=all_search_results,
-                top_k=5,
+                top_k=rerank_top_k,
             )
-            
-            # Восстанавливаем для каждого финального документа его собранный список matched_queries
-            documents = [
-                documents_by_id[doc["id"]]
-                for doc in reranked_docs
-                if doc["id"] in documents_by_id
-            ]
 
-            # --------------------------------------------------
-            # 3. Sort documents by number of matching queries
-            # --------------------------------------------------
-            #
-            # Если один и тот же chunk найден несколькими
-            # generated queries, это дополнительный сигнал
-            # его релевантности.
-            #
-
-            documents.sort(
-                key=lambda document: len(
-                    set(document["matched_queries"])
-                ),
-                reverse=True,
-            )
+            # Применяем гибридное ранжирование и оставляем финальные топ-5 для контекста LLM
+            documents = rank_documents_hybrid(
+                reranked_docs=reranked_docs,
+                documents_by_id=documents_by_id,
+                query_boost_weight=rag_settings.rag_query_boost_weight,
+            )[:context_top_k]
 
             # --------------------------------------------------
             # 4. Debug final documents
             # --------------------------------------------------
 
             if settings.debug_rag:
-                logger.debug(f"\n {"=" * 80}\n FINAL UNIQUE DOCUMENTS\n {"=" * 80}")
+                delimeter = "=" * 80
+                logger.debug("\n %s\n FINAL UNIQUE DOCUMENTS\n %s", delimeter, delimeter)
 
             RAG_CONTEXT_DOCUMENTS.labels(
                 service=SERVICE_NAME
@@ -310,9 +412,14 @@ class RAGService:
                 )
 
                 if settings.debug_rag:
-                    logger.debug(f"\n {"-" * 80}\nDOCUMENT{index} \
-                                  | \nMATCHED QUERIES: {matched_queries}\n{"-" * 80}\n \
-                                  {document["content"][:1500]}")
+                    logger.debug(
+                        "\n%s\nDOCUMENT %s | \nMATCHED QUERIES: %s\n%s\n%s",
+                        "-" * 80,
+                        index,
+                        matched_queries,
+                        "-" * 80,
+                        document["content"][:1500],
+                    )
 
             # --------------------------------------------------
             # 5. Build context
@@ -323,11 +430,7 @@ class RAGService:
             for index, document in enumerate(documents, start=1):
 
                 context_parts.append(
-                    f"""
-                    [DOCUMENT {index}]
-
-                    {document["content"]}
-                    """
+                    f"[DOCUMENT {index}]\n{document['content'].strip()}"
                 )
 
             context = "\n\n".join(context_parts)
@@ -340,48 +443,13 @@ class RAGService:
             # 5. FINAL LLM
             # ============================================================
 
-            prompt = f"""
-            Ты — исследователь, работающий с базой документов.
-
-            Ответь на вопрос пользователя, используя только информацию
-            из переданного контекста.
-
-            ВАЖНО:
-            - Вопрос пользователя написан на русском языке.
-            - Ответ ОБЯЗАТЕЛЬНО должен быть на русском языке.
-            - Английский текст из контекста переводи на русский.
-            - Не копируй язык контекста как язык ответа.
-
-            Правила:
-
-            1. Используй только информацию из контекста.
-            2. Если контекст содержит информацию, позволяющую
-            однозначно ответить на вопрос, дай ответ прямо.
-            3. Если точное определение отсутствует как отдельная фраза,
-            но оно однозначно следует из нескольких фрагментов,
-            синтезируй их в одно определение.
-            4. Если в контексте есть примеры или способы реализации,
-            сначала дай определение, затем примеры.
-            5. Не добавляй внешние знания.
-            6. Не выдумывай факты.
-            7. Если информации действительно недостаточно,
-            скажи об этом прямо.
-            8. Не упоминай RAG, retrieval, generated queries,
-            vector store или внутреннюю работу системы.
-
-            Контекст:
-
-            {context}
-
-            Вопрос пользователя:
-
-            {task}
-
-            Ответ:
-            """
-
             if settings.debug_rag:
-                logger.debug(f"\n {"=" * 80}\nFINAL CONTEXT\n{"=" * 80}\n{context}")
+                logger.debug(
+                    "\n %s\nFINAL CONTEXT\n%s\n%s",
+                    "=" * 80,
+                    "=" * 80,
+                    context
+                )
 
             # --------------------------------------------------
             # 7. Generate answer
@@ -389,7 +457,18 @@ class RAGService:
 
             llm_start = time.perf_counter()
 
-            response = await self.llm.ainvoke(prompt)
+            loaded_prompt = self.prompt_loader.get_chat_prompt(
+                prompt_name=self.PROMPT_NAME,
+                allowed_vars=self.ALLOWED_VARS,
+                fallback_template=self._fallback_prompt,
+            )
+
+            # Собираем цепочку на лету так же, как в Director (~0.05 мс)
+            chain = loaded_prompt.template | self.llm
+            response = await chain.ainvoke({
+                "context": context,
+                "task": task,
+            })
 
             llm_duration = time.perf_counter() - llm_start
 
