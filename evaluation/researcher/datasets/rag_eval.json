@@ -3,9 +3,7 @@
     "id": "task-decomposition-001",
     "question": "What is task decomposition?",
     "relevant_documents": [
-      "lilian-weng-agent-0002",
-      "lilian-weng-agent-0003",
-      "lilian-weng-agent-0023"
+      "lilian-weng-agent-0003"
     ],
     "reference_answer": "Task decomposition is the process of breaking a large task into smaller manageable subtasks."
   },
@@ -13,10 +11,8 @@
     "id": "task-decomposition-002",
     "question": "Why is task decomposition useful for agents?",
     "relevant_documents": [
-      "lilian-weng-agent-0000",
-      "lilian-weng-agent-0002",
       "lilian-weng-agent-0003",
-      "lilian-weng-agent-0023"
+      "lilian-weng-agent-0031"
     ],
     "reference_answer": "Task decomposition helps agents handle complex tasks by breaking them into smaller manageable subgoals."
   },
@@ -24,10 +20,8 @@
     "id": "task-decomposition-003",
     "question": "How does task decomposition relate to planning in LLM-powered autonomous agents?",
     "relevant_documents": [
-      "lilian-weng-agent-0000",
-      "lilian-weng-agent-0002",
       "lilian-weng-agent-0003",
-      "lilian-weng-agent-0023"
+      "lilian-weng-agent-0028"
     ],
     "reference_answer": "Task decomposition is part of planning: an agent breaks a complex task into smaller subgoals that can be handled more efficiently."
   }
