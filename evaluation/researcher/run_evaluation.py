@@ -21,7 +21,8 @@ from rag_platform_researcher.dependencies import (
     get_query_generator,
     get_rag_service,
     get_reranker,
-    get_vector_store
+    get_vector_store,
+    get_prompt_loader,
 )
 
 # Метрики и утилиты
@@ -235,13 +236,19 @@ async def main() -> None:
     vector_store = get_vector_store()
     reranker = get_reranker()
     llm = get_llm()
-    query_generator = get_query_generator(llm=llm)
+    prompt_loader = get_prompt_loader()
+
+    query_generator = get_query_generator(
+        llm=llm,
+        prompt_loader=prompt_loader,
+    )
 
     rag_service = get_rag_service(
         vector_store=vector_store,
         query_generator=query_generator,
         reranker=reranker,
-        llm=llm
+        llm=llm,
+        prompt_loader=prompt_loader
     )
 
     # Конкурентный запуск обработки всех элементов датасета через asyncio.gather
