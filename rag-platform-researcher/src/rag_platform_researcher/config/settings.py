@@ -94,5 +94,14 @@ class RAGSettings(BaseSettings):
         "документа с несколькими подзапросами.",
     )
 
+    rag_max_generated_queries: int = Field(
+        default=4,
+        ge=1,
+        le=10,
+        description="Максимальное количество альтернативных поисковых подзапросов, " \
+        "генерируемых LLM.",
+    )
+
+
 
 rag_settings = RAGSettings()
