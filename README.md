@@ -242,3 +242,11 @@ docker run --rm \
   -c "from sentence_transformers import CrossEncoder; CrossEncoder('BAAI/bge-reranker-base')"
 
 
+# run metrics
+docker compose --env-file .env.metrics -f docker-compose-metrics.yml up -d
+
+# add runtime nvidea to docker
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker
+
+
