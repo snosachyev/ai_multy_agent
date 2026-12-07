@@ -1,12 +1,12 @@
 """Файл dependencies.py для микросервиса Researcher"""
 from functools import lru_cache
-from fastapi import Depends, Request, FastAPI
+from fastapi import Depends
 from langchain_core.language_models import BaseChatModel
 
 # 1. Ваши общие фабрики
 from rag_platform_llm import LLMConfig, create_llm
 from rag_platform_llm.prompts import SafePromptLoader
-from rag_platform_researcher.config.settings import settings
+from rag_platform_researcher.config.settings import settings, rag_settings
 
 # 2. Бизнес-логика (Порты)
 from rag_platform_researcher.application.rag import (
@@ -75,6 +75,7 @@ def get_query_generator(
     return LLMQueryGenerator(
         llm=llm,
         prompt_loader=prompt_loader,
+        max_queries=rag_settings.rag_max_generated_queries,
     )
 
 
