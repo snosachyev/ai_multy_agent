@@ -15,7 +15,14 @@ from langchain_core.embeddings import Embeddings
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_qdrant import QdrantVectorStore
 from qdrant_client import QdrantClient
-from qdrant_client.http.models import Distance, VectorParams
+from qdrant_client.http.models import (
+    Distance,
+    FieldCondition,
+    Filter,
+    FilterSelector,
+    MatchValue,
+    VectorParams,
+)
 
 from rag_platform_contracts.vector_store import (
     EMBEDDING_MODEL_NAME,
@@ -72,6 +79,7 @@ def run_ingestion(
     qdrant_url: str = "http://qdrant:6333",
     chroma_host: str = "chroma",
     chroma_port: int = 8000,
+    replace_existing: bool = True,
 ) -> None:
     """Валидирует метаданные по контракту и загружает чанки в выбранную векторную БД.
 
@@ -82,11 +90,9 @@ def run_ingestion(
         qdrant_url: URL-адрес сервера Qdrant.
         chroma_host: Хост сервера ChromaDB.
         chroma_port: Порт сервера ChromaDB.
+        replace_existing: Удалять ли старые чанки этого source_id перед загрузкой.
     """
-    """Валидирует метаданные по контракту и загружает чанки в выбранную векторную БД."""
     validated_docs = _load_and_validate_docs(file_path=file_path, source_id=source_id)
-
-    # Используем E5Embeddings с автоматическим префиксом 'passage: '
     embeddings = get_embeddings(device="cpu")
 
     ids = [
@@ -104,6 +110,22 @@ def run_ingestion(
                     distance=Distance.COSINE,
                 ),
             )
+        elif replace_existing:
+            # Удаляем старые чанки этого источника (LangChain хранит поля внутри payload.metadata)
+            client.delete(
+                collection_name=QDRANT_COLLECTION_NAME,
+                points_selector=FilterSelector(
+                    filter=Filter(
+                        must=[
+                            FieldCondition(
+                                key="metadata.source_id",
+                                match=MatchValue(value=source_id),
+                            )
+                        ]
+                    )
+                ),
+            )
+            print(f"[Ingestion:qdrant] Очищены старые чанки для source_id='{source_id}'.")
 
         vector_store = QdrantVectorStore(
             client=client,
@@ -114,15 +136,21 @@ def run_ingestion(
 
     elif backend == "chroma":
         client = chromadb.HttpClient(host=chroma_host, port=chroma_port)
-        print('client', client)
         vector_store = Chroma(
             client=client,
             collection_name=QDRANT_COLLECTION_NAME,
             embedding_function=embeddings,
         )
-        print('vector_store', vector_store)
+        if replace_existing:
+            existing = vector_store.get(where={"source_id": source_id})
+            if existing and existing.get("ids"):
+                vector_store.delete(ids=existing["ids"])
+                print(
+                    f"[Ingestion:chroma] Удалено {len(existing['ids'])} старых чанков "
+                    f"для source_id='{source_id}'."
+                )
+
         vector_store.add_documents(documents=validated_docs, ids=ids)
-        print('done')
 
     else:
         raise ValueError(f"Неподдерживаемый бэкенд векторного хранилища: {backend}")
@@ -159,6 +187,11 @@ if __name__ == "__main__":
         default=int(os.getenv("CHROMA_PORT", "8000")),
         help="Порт сервера ChromaDB",
     )
+    parser.add_argument(
+        "--no-replace",
+        action="store_true",
+        help="Не удалять существующие чанки этого source_id перед загрузкой",
+    )
 
     args = parser.parse_args()
     run_ingestion(
@@ -168,4 +201,5 @@ if __name__ == "__main__":
         qdrant_url=args.qdrant_url,
         chroma_host=args.chroma_host,
         chroma_port=args.chroma_port,
+        replace_existing=not args.no_replace,
     )
